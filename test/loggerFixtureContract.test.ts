@@ -694,6 +694,123 @@ console.log("=== Structured logger contract (feature 2) ===\n");
   Log.reset();
 }
 
+// point-02 review: own frames found by FILE, never by function name.
+{
+  cleanEnv();
+  const dir = freshDir("f15");
+  process.env.TINA4_LOG_DIR = dir;
+  process.env.TINA4_LOG_OUTPUT = "file";
+  process.env.TINA4_LOG_FORMAT = "json";
+  process.env.TINA4_LOG_FUNC = "true";
+  Log.reset();
+  // A wrapper method named exactly like a log method, in THIS file (not the
+  // logger's): its frame must not be mistaken for a logger frame.
+  const appLog = {
+    info(message: string) {
+      Log.info(message, undefined, 1); // stamp my caller, not me
+    },
+  };
+  function take_a_chance() {
+    appLog.info("through a same-named wrapper");
+  }
+  take_a_chance();
+  const entry = JSON.parse(readLine(join(dir, "tina4.log"))) as Record<string, unknown>;
+  assert(
+    "a wrapper method named like a log method is not a logger frame",
+    entry.function === "take_a_chance" && entry.function !== "info",
+    JSON.stringify(entry),
+  );
+  Log.reset();
+}
+
+{
+  cleanEnv();
+  const dir = freshDir("f16");
+  process.env.TINA4_LOG_DIR = dir;
+  process.env.TINA4_LOG_OUTPUT = "file";
+  process.env.TINA4_LOG_FORMAT = "json";
+  process.env.TINA4_LOG_FUNC = "true";
+  Log.reset();
+  // A function whose name coincidentally clashes with a level name must still
+  // be stamped, never skipped as a logger frame.
+  function error() {
+    Log.info("named like a level");
+  }
+  error();
+  const entry = JSON.parse(readLine(join(dir, "tina4.log"))) as Record<string, unknown>;
+  assert(
+    "an application function named like a log method is still stamped",
+    entry.function === "error",
+    JSON.stringify(entry),
+  );
+  Log.reset();
+}
+
+{
+  cleanEnv();
+  const dir = freshDir("f17");
+  process.env.TINA4_LOG_DIR = dir;
+  process.env.TINA4_LOG_OUTPUT = "file";
+  process.env.TINA4_LOG_FORMAT = "json";
+  process.env.TINA4_LOG_FUNC = "true";
+  Log.reset();
+  function w1(message: string) { Log.info(message, undefined, 3); }
+  function w2(message: string) { w1(message); }
+  function w3(message: string) { w2(message); }
+  function gimme() { w3("deep"); }
+  gimme();
+  const entry = JSON.parse(readLine(join(dir, "tina4.log"))) as Record<string, unknown>;
+  assert(
+    "caller depth counts several real wrapper frames",
+    entry.function === "gimme",
+    JSON.stringify(entry),
+  );
+  Log.reset();
+}
+
+{
+  cleanEnv();
+  const dir = freshDir("f18");
+  process.env.TINA4_LOG_DIR = dir;
+  process.env.TINA4_LOG_OUTPUT = "file";
+  process.env.TINA4_LOG_FORMAT = "json";
+  process.env.TINA4_LOG_FUNC = "true";
+  Log.reset();
+  function super_trouper() {
+    Log.info("negative depth", undefined, -3); // non-positive -> treated as 0
+  }
+  super_trouper();
+  const entry = JSON.parse(readLine(join(dir, "tina4.log"))) as Record<string, unknown>;
+  assert(
+    "a negative caller depth names the direct caller",
+    entry.function === "super_trouper",
+    JSON.stringify(entry),
+  );
+  Log.reset();
+}
+
+{
+  cleanEnv();
+  const dir = freshDir("f19");
+  process.env.TINA4_LOG_DIR = dir;
+  process.env.TINA4_LOG_OUTPUT = "file";
+  process.env.TINA4_LOG_FORMAT = "json";
+  process.env.TINA4_LOG_FUNC = "true";
+  Log.reset();
+  function dancing_queen() {
+    Log.info("payload", { levels_back: 7 }); // a CONTEXT field, not the override
+  }
+  dancing_queen();
+  const entry = JSON.parse(readLine(join(dir, "tina4.log"))) as Record<string, unknown>;
+  const ctx = entry.context as Record<string, unknown> | undefined;
+  assert(
+    "a context field named levels_back stays data",
+    entry.function === "dancing_queen" && ctx?.levels_back === 7,
+    JSON.stringify(entry),
+  );
+  Log.reset();
+}
+
 {
   cleanEnv();
   const dir = freshDir("f04");

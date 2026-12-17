@@ -19,6 +19,7 @@ import {
 import { join, dirname, isAbsolute, basename } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { isTruthy } from "./dotenv.js";
 
 /**
@@ -353,31 +354,51 @@ function boundedForSink(event: LogEvent, format: "text" | "json", maxBytes: numb
 // Real caller-name capture (Decision 16) — TINA4_LOG_FUNC opt-in.
 // ============================================================================
 
-const OWN_FRAMES = new Set<string>([
-  "log", "Log.log", "emit", "Log.emit",
-  "callerName", "Log.callerName", "resolveCallerName", "Log.resolveCallerName",
-  "info", "debug", "warning", "error", "critical",
-  "Log.info", "Log.debug", "Log.warning", "Log.error", "Log.critical",
-]);
 const ANON_NAMES = new Set<string>(["", "anonymous", "<anonymous>"]);
 
-// The logger's own frames are always skipped. `levelsBack` then skips that many
-// ADDITIONAL application frames above the direct caller, so a logging wrapper can
-// pass levelsBack = 1 and have the log name its own caller instead of the wrapper.
-// Walking past the top of the stack yields undefined, never a throw. Default 0 is
-// the original behaviour.
+// Normalise a V8 stack-frame location or a module URL to one comparable key, so
+// the logger's own frames can be matched by FILE rather than by function name.
+function normaliseFramePath(p: string): string {
+  let s = p;
+  if (s.startsWith("file://")) {
+    try { s = fileURLToPath(s); } catch { /* keep the raw value */ }
+  }
+  return s.replace(/\\/g, "/").toLowerCase();
+}
+const OWN_FILE = normaliseFramePath(import.meta.url);
+
+// The logger's own frames - every frame in this file - are always skipped,
+// identified by FILE rather than by function name, so an application wrapper
+// function itself named info/error is never mistaken for a logger frame.
+// `levelsBack` then skips that many ADDITIONAL application frames above the
+// direct caller, so a logging wrapper can pass levelsBack = 1 and have the log
+// name its own caller instead of the wrapper. A non-integer or non-positive
+// value is treated as 0 and the caller name is still resolved, never dropped.
+// Walking past the top of the stack yields undefined, never a throw. Default 0
+// is the original behaviour.
 function resolveCallerName(levelsBack = 0): string | undefined {
   try {
     const stack = new Error().stack;
     if (!stack) return undefined;
     const lines = stack.split("\n");
-    let skip = levelsBack > 0 ? levelsBack : 0;
-    for (let i = 1; i < lines.length && i < 32 + skip; i++) {
-      const m = lines[i].match(/^\s+at\s+(?:async\s+)?([^\s(]+)\s*\(/);
-      if (!m) continue;
-      const name = m[1];
+    let skip = Number.isInteger(levelsBack) && levelsBack > 0 ? levelsBack : 0;
+    for (let i = 1; i < lines.length && i < 64 + skip; i++) {
+      const line = lines[i];
+      const withFn = line.match(/^\s*at\s+(?:async\s+)?(.+?)\s+\((.+):\d+:\d+\)\s*$/);
+      const noFn = line.match(/^\s*at\s+(.+):\d+:\d+\s*$/);
+      let name: string;
+      let file: string;
+      if (withFn) {
+        name = withFn[1];
+        file = withFn[2];
+      } else if (noFn) {
+        name = "";
+        file = noFn[1];
+      } else {
+        continue;
+      }
+      if (normaliseFramePath(file) === OWN_FILE) continue;  // logger's own frame, by file
       const bare = name.includes(".") ? name.split(".").pop()! : name;
-      if (OWN_FRAMES.has(name) || OWN_FRAMES.has(bare)) continue;
       if (ANON_NAMES.has(bare)) continue;
       if (skip > 0) { skip--; continue; }
       return bare;

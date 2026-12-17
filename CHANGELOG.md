@@ -57,6 +57,7 @@ Node was the one port that limited every app by default. It no longer does: rate
 
 - **`onShutdown(fn)`** runs a function, sync or async, when the process shuts down gracefully. Hooks run once, newest first, before Tina4 closes its own resources, so the database is still open; one that throws is logged and the next still runs. It returns a handle whose `remove()` takes it back, and registering once shutdown has started throws. `isShuttingDown()` says whether it has started. Also exported: `resolveShutdownBudget`, `drainWholeSeconds`, `ShutdownCoordinator`, `ShutdownConfigError`, `shutdownCoordinator`.
 - Shutdown logs the same events in all four frameworks: `shutdown_started`, `shutdown_timeout`, `shutdown_resource_error` and `shutdown_completed outcome=drained|forced`.
+- **`Log.info()` and friends take a trailing `levelsBack` caller-depth argument.** When `TINA4_LOG_FUNC` stamps the calling function, a logging wrapper passes `levelsBack = 1` (or more) so the log names its OWN caller, not the wrapper. The logger finds its own frames by FILE, never by function name, so an application wrapper itself named `info`/`error` is no longer mistaken for a logger frame and an application function that happens to share a level's name is still stamped. A non-integer or non-positive `levelsBack` names the direct caller rather than dropping it, and a depth past the top of the stack omits the function instead of throwing. Proven by `test/loggerFixtureContract.test.ts` against real log files (fixture cases LOG-K01..K07).
 
 ### Fixed
 
